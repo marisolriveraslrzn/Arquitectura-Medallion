@@ -1,0 +1,684 @@
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SUN.CODE.PSY • Pipeline ETL Medallion (PySpark & Delta Lake)</title>
+
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Google Fonts: Inter & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Chart.js CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace']
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    * { box-sizing: border-box; }
+
+    body {
+      background-color: #080b14;
+      background-image:
+        radial-gradient(circle at 15% 15%, rgba(217, 119, 6, 0.08), transparent 35%),
+        radial-gradient(circle at 50% 10%, rgba(103, 232, 249, 0.09), transparent 38%),
+        radial-gradient(circle at 85% 25%, rgba(250, 204, 21, 0.08), transparent 38%),
+        radial-gradient(circle at 50% 90%, rgba(196, 181, 253, 0.08), transparent 45%);
+      background-attachment: fixed;
+      color: #f1f5f9;
+      font-family: 'Inter', sans-serif;
+      overflow-x: hidden;
+    }
+
+    .glass {
+      background: rgba(15, 21, 38, 0.72);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      box-shadow: 0 18px 45px rgba(0, 0, 0, 0.4);
+    }
+
+    .step-pill {
+      transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+    .step-pill.active-step {
+      background: linear-gradient(135deg, rgba(103, 232, 249, 0.22), rgba(196, 181, 253, 0.22));
+      border-color: rgba(103, 232, 249, 0.55);
+      box-shadow: 0 0 22px rgba(103, 232, 249, 0.18);
+      transform: translateY(-2px);
+    }
+
+    /* Animated Pipeline Flow Line */
+    @keyframes flowDash {
+      to { stroke-dashoffset: -40; }
+    }
+    .flow-line {
+      stroke-dasharray: 8 6;
+      animation: flowDash 1.2s linear infinite;
+    }
+    .flow-paused {
+      animation-play-state: paused;
+    }
+
+    /* Floating pulse for active medallion node */
+    @keyframes pulseGlow {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(103, 232, 249, 0.35); }
+      50% { box-shadow: 0 0 24px 6px rgba(103, 232, 249, 0.18); }
+    }
+    .node-active {
+      animation: pulseGlow 2.2s infinite;
+    }
+
+    /* Smooth slide/fade transition */
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-fade-up {
+      animation: fadeUp 0.32s ease-out forwards;
+    }
+
+    /* Custom Scrollbar */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.5); }
+    ::-webkit-scrollbar-thumb { background: rgba(196, 181, 253, 0.35); border-radius: 9999px; }
+
+    /* Syntax highlight helpers */
+    .py-kw { color: #c4b5fd; font-weight: 600; }
+    .py-str { color: #86efac; }
+    .py-fn { color: #67e8f9; }
+    .py-cm { color: #64748b; font-style: italic; }
+    .py-num { color: #f9a8d4; }
+  </style>
+</head>
+<body class="min-h-screen antialiased selection:bg-cyan-400/30 selection:text-white">
+
+  <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-7 space-y-6">
+
+    <!-- 1. HEADER & PRESENTATION CONTROLS -->
+    <header class="glass rounded-2xl p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+      <div class="flex items-start sm:items-center gap-4">
+        <div class="shrink-0 w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-500/25 via-cyan-400/20 to-purple-400/25 border border-white/15 flex items-center justify-center shadow-lg">
+          <svg class="w-7 h-7 text-cyan-200" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <ellipse cx="12" cy="5" rx="9" ry="3"></ellipse>
+            <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path>
+            <path d="M3 12c0 1.66 4 3 9 3s9-1.34 9-3"></path>
+          </svg>
+        </div>
+        <div>
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="px-2.5 py-0.5 text-[10px] font-mono font-semibold uppercase tracking-widest rounded-full bg-purple-400/15 text-purple-200 border border-purple-300/25">
+              SUN.CODE.PSY • Presentación Interactiva
+            </span>
+            <span class="inline-flex items-center gap-1.5 text-[11px] font-mono text-emerald-300">
+              <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+              PySpark • Spark SQL • Delta Lake
+            </span>
+          </div>
+          <h1 class="mt-1 text-xl sm:text-2xl font-extrabold tracking-tight text-white">
+            Pipeline ETL End-to-End: <span class="bg-gradient-to-r from-amber-300 via-cyan-200 to-yellow-300 bg-clip-text text-transparent">Arquitectura Medallion</span>
+          </h1>
+          <p class="text-xs sm:text-sm text-slate-300/90 mt-0.5">
+            De datos crudos con errores a tablas analíticas listas para negocio • Por Marisol Rivera Solorzano
+          </p>
+        </div>
+      </div>
+
+      <!-- Autoplay & Navigation Buttons -->
+      <div class="flex flex-wrap items-center gap-2">
+        <button id="btn-prev" class="px-3.5 py-2 rounded-xl text-xs font-semibold bg-white/5 hover:bg-white/15 border border-white/10 text-slate-200 transition cursor-pointer">
+          ← Anterior
+        </button>
+        <button id="btn-autoplay" class="px-4 py-2 rounded-xl text-xs font-semibold bg-gradient-to-r from-cyan-400/25 to-purple-400/25 hover:from-cyan-400/35 hover:to-purple-400/35 border border-cyan-300/40 text-white flex items-center gap-1.5 transition cursor-pointer">
+          <span id="autoplay-dot" class="w-2 h-2 rounded-full bg-cyan-300"></span>
+          <span id="autoplay-label">Simular Flujo</span>
+        </button>
+        <button id="btn-next" class="px-3.5 py-2 rounded-xl text-xs font-semibold bg-white/5 hover:bg-white/15 border border-white/10 text-slate-200 transition cursor-pointer">
+          Siguiente →
+        </button>
+      </div>
+    </header>
+
+    <!-- 2. ANIMATED MEDALLION ARCHITECTURE PIPELINE MAP -->
+    <section class="glass rounded-2xl p-5 sm:p-6">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-5">
+        <h2 class="text-xs font-mono uppercase tracking-widest text-slate-400">Flujo Animado del Pipeline (Haz clic en cada fase)</h2>
+        <span id="pipeline-status-badge" class="text-[11px] font-mono text-cyan-300 bg-cyan-400/10 border border-cyan-300/25 px-3 py-1 rounded-full self-start sm:self-auto">
+          Paso 1 de 5 • Ingesta de Datos Crudos
+        </span>
+      </div>
+
+      <!-- Visual nodes connected with animated SVG flow -->
+      <div class="grid grid-cols-1 md:grid-cols-5 gap-3 items-center relative">
+        <!-- Step 1: Raw -->
+        <button data-step="0" class="step-pill active-step rounded-2xl border border-white/10 bg-slate-900/60 p-4 text-left cursor-pointer">
+          <div class="flex items-center justify-between">
+            <span class="text-lg">📄</span>
+            <span class="text-[10px] font-mono text-slate-400">STEP 01</span>
+          </div>
+          <div class="mt-2 font-bold text-sm text-white">Datos Crudos</div>
+          <div class="text-[11px] text-slate-400 mt-0.5">12 filas • con errores</div>
+        </button>
+
+        <!-- Step 2: Bronze -->
+        <button data-step="1" class="step-pill rounded-2xl border border-amber-500/25 bg-amber-950/20 p-4 text-left cursor-pointer">
+          <div class="flex items-center justify-between">
+            <span class="text-lg">🥉</span>
+            <span class="text-[10px] font-mono text-amber-300">BRONZE</span>
+          </div>
+          <div class="mt-2 font-bold text-sm text-amber-200">Ingesta Delta</div>
+          <div class="text-[11px] text-amber-200/60 mt-0.5">+ metadatos auditoría</div>
+        </button>
+
+        <!-- Step 3: Silver -->
+        <button data-step="2" class="step-pill rounded-2xl border border-cyan-400/25 bg-cyan-950/20 p-4 text-left cursor-pointer">
+          <div class="flex items-center justify-between">
+            <span class="text-lg">🥈</span>
+            <span class="text-[10px] font-mono text-cyan-300">SILVER</span>
+          </div>
+          <div class="mt-2 font-bold text-sm text-cyan-200">Limpieza PySpark</div>
+          <div class="text-[11px] text-cyan-200/60 mt-0.5">8 filas válidas</div>
+        </button>
+
+        <!-- Step 4: Gold -->
+        <button data-step="3" class="step-pill rounded-2xl border border-yellow-400/25 bg-yellow-950/20 p-4 text-left cursor-pointer">
+          <div class="flex items-center justify-between">
+            <span class="text-lg">🥇</span>
+            <span class="text-[10px] font-mono text-yellow-300">GOLD</span>
+          </div>
+          <div class="mt-2 font-bold text-sm text-yellow-200">KPIs Spark SQL</div>
+          <div class="text-[11px] text-yellow-200/60 mt-0.5">CTEs &amp; Window Funcs</div>
+        </button>
+
+        <!-- Step 5: Time Travel -->
+        <button data-step="4" class="step-pill rounded-2xl border border-purple-400/25 bg-purple-950/20 p-4 text-left cursor-pointer">
+          <div class="flex items-center justify-between">
+            <span class="text-lg">⏳</span>
+            <span class="text-[10px] font-mono text-purple-300">AUDIT</span>
+          </div>
+          <div class="mt-2 font-bold text-sm text-purple-200">Time Travel</div>
+          <div class="text-[11px] text-purple-200/60 mt-0.5">ACID &amp; Versionado</div>
+        </button>
+      </div>
+
+      <!-- Animated progress bar / flow indicator -->
+      <div class="mt-4 w-full h-1.5 bg-slate-800/80 rounded-full overflow-hidden">
+        <div id="step-progress-bar" class="h-full rounded-full bg-gradient-to-r from-amber-400 via-cyan-300 to-purple-400 transition-all duration-500" style="width: 20%;"></div>
+      </div>
+    </section>
+
+    <!-- 3. DYNAMIC STEP EXPLANATION & LIVE CONTENT -->
+    <main id="step-content" class="animate-fade-up space-y-6">
+      <!-- Content injected dynamically by JS for smooth step-by-step storytelling -->
+    </main>
+
+    <!-- 4. INTERACTIVE GOLD ANALYTICS DASHBOARD (Always accessible below) -->
+    <section class="glass rounded-2xl p-5 sm:p-6 space-y-5">
+      <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+        <div>
+          <span class="text-[10px] font-mono uppercase tracking-widest text-yellow-300">Capa Gold • Dashboard Interactivo</span>
+          <h2 class="text-lg sm:text-xl font-bold text-white mt-0.5">Resultados Analíticos de Negocio (Spark SQL)</h2>
+        </div>
+
+        <!-- Category Filter -->
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-xs text-slate-400 font-mono">Filtrar categoría:</span>
+          <button data-cat="ALL" class="cat-filter px-3 py-1.5 rounded-lg text-xs font-semibold bg-cyan-400/20 text-cyan-200 border border-cyan-300/40 cursor-pointer">Todas</button>
+          <button data-cat="Tecnología" class="cat-filter px-3 py-1.5 rounded-lg text-xs font-semibold bg-white/5 text-slate-300 border border-white/10 hover:bg-white/10 cursor-pointer">Tecnología</button>
+          <button data-cat="Accesorios" class="cat-filter px-3 py-1.5 rounded-lg text-xs font-semibold bg-white/5 text-slate-300 border border-white/10 hover:bg-white/10 cursor-pointer">Accesorios</button>
+          <button data-cat="Audio" class="cat-filter px-3 py-1.5 rounded-lg text-xs font-semibold bg-white/5 text-slate-300 border border-white/10 hover:bg-white/10 cursor-pointer">Audio</button>
+        </div>
+      </div>
+
+      <!-- KPI Cards -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div class="rounded-2xl bg-slate-950/60 border border-white/10 p-4">
+          <div class="text-[11px] font-mono text-slate-400 uppercase">Ingresos Totales</div>
+          <div id="kpi-revenue" class="text-xl sm:text-2xl font-bold font-mono text-yellow-300 mt-1">$4,696.00</div>
+          <div class="text-[11px] text-slate-400 mt-0.5">Sobre datos limpios (Silver)</div>
+        </div>
+        <div class="rounded-2xl bg-slate-950/60 border border-white/10 p-4">
+          <div class="text-[11px] font-mono text-slate-400 uppercase">Órdenes Válidas</div>
+          <div id="kpi-orders" class="text-xl sm:text-2xl font-bold font-mono text-cyan-300 mt-1">8</div>
+          <div class="text-[11px] text-slate-400 mt-0.5">4 descartadas en limpieza</div>
+        </div>
+        <div class="rounded-2xl bg-slate-950/60 border border-white/10 p-4">
+          <div class="text-[11px] font-mono text-slate-400 uppercase">Ticket Promedio</div>
+          <div id="kpi-ticket" class="text-xl sm:text-2xl font-bold font-mono text-purple-300 mt-1">$587.00</div>
+          <div class="text-[11px] text-slate-400 mt-0.5">Promedio por orden</div>
+        </div>
+        <div class="rounded-2xl bg-slate-950/60 border border-white/10 p-4">
+          <div class="text-[11px] font-mono text-slate-400 uppercase">Unidades Vendidas</div>
+          <div id="kpi-units" class="text-xl sm:text-2xl font-bold font-mono text-emerald-300 mt-1">14</div>
+          <div class="text-[11px] text-slate-400 mt-0.5">Ene – Mar 2026</div>
+        </div>
+      </div>
+
+      <!-- Charts Grid -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div class="rounded-2xl bg-slate-950/60 border border-white/10 p-4">
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="text-xs font-mono uppercase tracking-wider text-cyan-200">Ingresos Mensuales (gold_resumen_mensual)</h3>
+            <span class="text-[10px] font-mono text-slate-400">USD ($)</span>
+          </div>
+          <div class="h-[240px]">
+            <canvas id="monthly-chart"></canvas>
+          </div>
+        </div>
+
+        <div class="rounded-2xl bg-slate-950/60 border border-white/10 p-4">
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="text-xs font-mono uppercase tracking-wider text-yellow-200">Top Productos por Ingreso (gold_top_productos)</h3>
+            <span class="text-[10px] font-mono text-slate-400">DENSE_RANK()</span>
+          </div>
+          <div class="h-[240px]">
+            <canvas id="products-chart"></canvas>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <footer class="text-center text-xs text-slate-500 font-mono pb-4">
+      SUN.CODE.PSY • Código, Datos &amp; IA • Marisol Rivera Solorzano
+    </footer>
+  </div>
+
+  <script>
+    /* =========================================================================
+     * 1. DATASET REAL DEL NOTEBOOK (RAW -> SILVER)
+     * ========================================================================= */
+    const rawRows = [
+      { id: 'ORD-1001', fecha: '2026-01-05', prod: 'Laptop Pro', cat: 'Tecnología', qty: 1, price: 1200, estado: 'completado', status: 'ok', note: 'Válido' },
+      { id: 'ORD-1002', fecha: '2026-01-12', prod: 'Mouse Gamer', cat: 'Accesorios', qty: 2, price: 45, estado: 'completado', status: 'ok', note: 'Válido' },
+      { id: 'ORD-1002', fecha: '2026-01-12', prod: 'Mouse Gamer', cat: 'Accesorios', qty: 2, price: 45, estado: 'completado', status: 'err', note: 'Duplicado' },
+      { id: 'ORD-1003', fecha: '2026-01-18', prod: 'Teclado Mecánico', cat: 'Accesorios', qty: 1, price: 95, estado: 'COMPLETADO', status: 'fix', note: 'Normalizado a minúscula' },
+      { id: 'ORD-1004', fecha: '2026-02-02', prod: 'Monitor 27"', cat: 'Tecnología', qty: 1, price: 320, estado: 'cancelado', status: 'err', note: 'Cancelado' },
+      { id: 'ORD-1005', fecha: '2026-02-10', prod: 'Auriculares BT', cat: 'Audio', qty: 3, price: 60, estado: 'completado', status: 'ok', note: 'Válido' },
+      { id: 'ORD-1006', fecha: '2026-02-15', prod: 'NULL', cat: 'Accesorios', qty: 1, price: 25, estado: 'completado', status: 'err', note: 'Producto nulo' },
+      { id: 'ORD-1007', fecha: '2026-02-20', prod: 'Laptop Pro', cat: 'Tecnología', qty: 2, price: 1180, estado: 'completado', status: 'ok', note: 'Válido' },
+      { id: 'ORD-1008', fecha: '2026-03-04', prod: 'Webcam HD', cat: 'Accesorios', qty: -1, price: 55, estado: 'completado', status: 'err', note: 'Cantidad negativa' },
+      { id: 'ORD-1009', fecha: '2026-03-11', prod: 'Monitor 27"', cat: 'Tecnología', qty: 2, price: 310, estado: 'completado', status: 'ok', note: 'Válido' },
+      { id: 'ORD-1010', fecha: '2026-03-19', prod: 'Teclado Mecánico', cat: 'Accesorios', qty: 1, price: 95, estado: 'completado', status: 'ok', note: 'Válido' },
+      { id: 'ORD-1011', fecha: '2026-03-25', prod: 'Auriculares BT', cat: 'Audio', qty: 2, price: 58, estado: 'completado', status: 'ok', note: 'Válido' }
+    ];
+
+    const cleanRows = rawRows
+      .filter(r => r.status !== 'err')
+      .map(r => ({
+        ...r,
+        estado: r.estado.toLowerCase(),
+        mes: r.fecha.slice(0, 7),
+        ingreso: r.qty * r.price
+      }));
+
+    /* =========================================================================
+     * 2. CONTENIDO DE CADA PASO DE LA PRESENTACIÓN
+     * ========================================================================= */
+    const steps = [
+      {
+        badge: 'Paso 1 de 5 • Ingesta de Datos Crudos',
+        title: '📄 El problema: Datos crudos y con errores',
+        subtitle: 'En proyectos reales de ingeniería de datos, nunca confiamos en el CSV original. Nuestro dataset de e-commerce llega con 12 registros, de los cuales 4 tienen errores críticos.',
+        color: 'slate',
+        highlights: [
+          'Duplicado exacto en ORD-1002',
+          'Producto NULL en ORD-1006',
+          'Cantidad negativa (-1) en ORD-1008',
+          'Estado inconsistente ("COMPLETADO" en mayúsculas)'
+        ],
+        code: `<span class="py-cm"># Creación de sesión PySpark + Delta Lake en Google Colab</span>
+<span class="py-kw">from</span> delta <span class="py-kw">import</span> configure_spark_with_delta_pip
+
+builder = (
+    SparkSession.builder
+    .<span class="py-fn">appName</span>(<span class="py-str">"EcommerceMedallion"</span>)
+    .<span class="py-fn">config</span>(<span class="py-str">"spark.sql.extensions"</span>, <span class="py-str">"io.delta.sql.DeltaSparkSessionExtension"</span>)
+    .<span class="py-fn">config</span>(<span class="py-str">"spark.sql.catalog.spark_catalog"</span>, <span class="py-str">"org.apache.spark.sql.delta.catalog.DeltaCatalog"</span>)
+)
+spark = <span class="py-fn">configure_spark_with_delta_pip</span>(builder).<span class="py-fn">getOrCreate</span>()`,
+        renderTable: () => buildTable(rawRows, false)
+      },
+      {
+        badge: 'Paso 2 de 5 • Capa Bronze (Delta Lake)',
+        title: '🥉 Capa Bronze: Ingesta trazable sin alterar datos',
+        subtitle: 'Guardamos los 12 registros tal cual llegaron en formato Delta Lake, pero agregamos columnas de auditoría para saber exactamente cuándo y de qué sistema ingresó cada fila.',
+        color: 'amber',
+        highlights: [
+          'Se conserva el histórico crudo intacto (12 filas)',
+          'Se agrega ingestion_timestamp con current_timestamp()',
+          'Se agrega source_system = "ecommerce_csv"',
+          'Almacenado en tabla gestionable bronze_ventas_raw'
+        ],
+        code: `df_bronze = (
+    df_raw
+    .<span class="py-fn">withColumn</span>(<span class="py-str">"ingestion_timestamp"</span>, F.<span class="py-fn">current_timestamp</span>())
+    .<span class="py-fn">withColumn</span>(<span class="py-str">"source_system"</span>, F.<span class="py-fn">lit</span>(<span class="py-str">"ecommerce_csv"</span>))
+)
+
+df_bronze.write.<span class="py-fn">format</span>(<span class="py-str">"delta"</span>).<span class="py-fn">mode</span>(<span class="py-str">"overwrite"</span>).<span class="py-fn">save</span>(bronze_path)`,
+        renderTable: () => buildTable(rawRows, false)
+      },
+      {
+        badge: 'Paso 3 de 5 • Capa Silver (Limpieza PySpark)',
+        title: '🥈 Capa Silver: Calidad de datos y reglas de negocio',
+        subtitle: 'Aplicamos transformaciones declarativas con PySpark para quedarnos únicamente con los 8 registros válidos y calcular la columna ingreso_total.',
+        color: 'cyan',
+        highlights: [
+          'Eliminación de duplicados con dropDuplicates()',
+          'Filtro de nulos y cantidades <= 0',
+          'Normalización de texto: lower() y trim()',
+          'Cálculo de ingreso_total = cantidad * precio_unitario'
+        ],
+        code: `df_silver = (
+    spark.read.<span class="py-fn">format</span>(<span class="py-str">"delta"</span>).<span class="py-fn">load</span>(bronze_path)
+    .<span class="py-fn">dropDuplicates</span>([<span class="py-str">"order_id"</span>, <span class="py-str">"customer_id"</span>, <span class="py-str">"producto"</span>])
+    .<span class="py-fn">filter</span>(F.<span class="py-fn">col</span>(<span class="py-str">"producto"</span>).<span class="py-fn">isNotNull</span>())
+    .<span class="py-fn">filter</span>((F.<span class="py-fn">col</span>(<span class="py-str">"cantidad"</span>) > <span class="py-num">0</span>) & (F.<span class="py-fn">col</span>(<span class="py-str">"precio_unitario"</span>) > <span class="py-num">0</span>))
+    .<span class="py-fn">withColumn</span>(<span class="py-str">"estado"</span>, F.<span class="py-fn">lower</span>(F.<span class="py-fn">trim</span>(F.<span class="py-fn">col</span>(<span class="py-str">"estado"</span>))))
+    .<span class="py-fn">filter</span>(F.<span class="py-fn">col</span>(<span class="py-str">"estado"</span>) == <span class="py-str">"completado"</span>)
+    .<span class="py-fn">withColumn</span>(<span class="py-str">"ingreso_total"</span>, F.<span class="py-fn">round</span>(F.<span class="py-fn">col</span>(<span class="py-str">"cantidad"</span>) * F.<span class="py-fn">col</span>(<span class="py-str">"precio_unitario"</span>), <span class="py-num">2</span>))
+)`,
+        renderTable: () => buildTable(cleanRows, true)
+      },
+      {
+        badge: 'Paso 4 de 5 • Capa Gold (Spark SQL)',
+        title: '🥇 Capa Gold: Tablas analíticas con CTEs y Window Functions',
+        subtitle: 'En la capa final respondemos preguntas de negocio usando Spark SQL puro: ticket promedio mensual, variación respecto al mes anterior y ranking de productos por categoría.',
+        color: 'yellow',
+        highlights: [
+          'gold_resumen_mensual usa CTE + LAG() para comparar meses',
+          'gold_top_productos usa DENSE_RANK() por categoría',
+          'Ingresos totales depurados: $4,696.00 USD',
+          'Listas para conectar directamente a Power BI / Looker'
+        ],
+        code: `<span class="py-kw">WITH</span> base_mensual <span class="py-kw">AS</span> (
+    <span class="py-kw">SELECT</span> anio_mes, <span class="py-fn">COUNT</span>(<span class="py-kw">DISTINCT</span> order_id) <span class="py-kw">AS</span> ordenes,
+           <span class="py-fn">ROUND</span>(<span class="py-fn">SUM</span>(ingreso_total), <span class="py-num">2</span>) <span class="py-kw">AS</span> ingresos
+    <span class="py-kw">FROM</span> silver_ventas_limpias
+    <span class="py-kw">GROUP BY</span> anio_mes
+)
+<span class="py-kw">SELECT</span> *, ingresos - <span class="py-fn">LAG</span>(ingresos) <span class="py-kw">OVER</span> (<span class="py-kw">ORDER BY</span> anio_mes) <span class="py-kw">AS</span> var_mes
+<span class="py-kw">FROM</span> base_mensual;`,
+        renderTable: () => `
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div class="rounded-xl bg-slate-900/80 border border-white/10 p-3.5">
+              <div class="text-xs font-mono text-slate-400">2026-01</div>
+              <div class="text-lg font-bold font-mono text-cyan-200 mt-1">$1,385.00</div>
+              <div class="text-[11px] text-slate-400">3 órdenes • Ticket $461.67</div>
+            </div>
+            <div class="rounded-xl bg-slate-900/80 border border-white/10 p-3.5">
+              <div class="text-xs font-mono text-slate-400">2026-02</div>
+              <div class="text-lg font-bold font-mono text-emerald-300 mt-1">$2,540.00</div>
+              <div class="text-[11px] text-emerald-300/80">▲ +$1,155.00 vs mes ant.</div>
+            </div>
+            <div class="rounded-xl bg-slate-900/80 border border-white/10 p-3.5">
+              <div class="text-xs font-mono text-slate-400">2026-03</div>
+              <div class="text-lg font-bold font-mono text-rose-300 mt-1">$831.00</div>
+              <div class="text-[11px] text-rose-300/80">▼ -$1,709.00 vs mes ant.</div>
+            </div>
+          </div>`
+      },
+      {
+        badge: 'Paso 5 de 5 • Auditoría y Time Travel',
+        title: '⏳ Delta Lake Time Travel & Gobernanza',
+        subtitle: 'Gracias al registro de transacciones ACID de Delta Lake (_delta_log), podemos auditar cada escritura e incluso viajar al pasado para consultar versiones previas de la tabla.',
+        color: 'purple',
+        highlights: [
+          'DESCRIBE HISTORY muestra quién y cuándo modificó la tabla',
+          'VERSION AS OF 0 permite hacer rollback o auditoría instantánea',
+          'Garantía ACID incluso si un job falla a la mitad',
+          'Compatible 1:1 entre Google Colab y Databricks'
+        ],
+        code: `<span class="py-cm">-- Ver historial de versiones de la tabla Silver</span>
+spark.<span class="py-fn">sql</span>(<span class="py-str">"DESCRIBE HISTORY silver_ventas_limpias"</span>).<span class="py-fn">show</span>()
+
+<span class="py-cm">-- Viajar en el tiempo a la versión 0</span>
+spark.<span class="py-fn">sql</span>(<span class="py-str">"SELECT * FROM silver_ventas_limpias VERSION AS OF 0 LIMIT 5"</span>).<span class="py-fn">show</span>()`,
+        renderTable: () => `
+          <div class="rounded-xl bg-slate-950/80 border border-purple-400/30 p-4 font-mono text-xs space-y-2">
+            <div class="flex items-center justify-between text-purple-200 border-b border-white/10 pb-2">
+              <span>version: <strong>0</strong></span>
+              <span class="text-emerald-300">operation: CREATE OR REPLACE TABLE</span>
+            </div>
+            <div class="text-slate-300">timestamp: <span class="text-cyan-200">2026-12-28 16:08:42 UTC</span></div>
+            <div class="text-slate-300">outputRows: <span class="text-yellow-200">8</span> • format: <span class="text-pink-200">DELTA</span> • isolation: <span class="text-emerald-200">Serializable</span></div>
+          </div>`
+      }
+    ];
+
+    function buildTable(rows, isClean) {
+      const headerCol = isClean ? 'Ingreso' : 'Estado / Auditoría';
+      return `
+        <div class="overflow-x-auto rounded-xl border border-white/10 bg-slate-950/70 max-h-[250px] overflow-y-auto">
+          <table class="w-full text-left border-collapse text-xs font-mono">
+            <thead class="sticky top-0 bg-slate-900 text-slate-300 border-b border-white/10">
+              <tr>
+                <th class="px-3 py-2">Order</th>
+                <th class="px-3 py-2">Producto</th>
+                <th class="px-3 py-2">Cant.</th>
+                <th class="px-3 py-2">Precio</th>
+                <th class="px-3 py-2">${headerCol}</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-white/5">
+              ${rows.map(r => {
+                const badge = isClean
+                  ? `<span class="text-emerald-300 font-semibold">$${(r.qty * r.price).toFixed(2)}</span>`
+                  : r.status === 'err'
+                    ? `<span class="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300">${r.note}</span>`
+                    : r.status === 'fix'
+                      ? `<span class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-200">${r.note}</span>`
+                      : `<span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300">OK</span>`;
+                return `
+                  <tr class="${r.status === 'err' && !isClean ? 'bg-rose-500/5 text-slate-400' : 'text-slate-200'}">
+                    <td class="px-3 py-2">${r.id}</td>
+                    <td class="px-3 py-2">${r.prod}</td>
+                    <td class="px-3 py-2">${r.qty}</td>
+                    <td class="px-3 py-2">$${r.price}</td>
+                    <td class="px-3 py-2">${badge}</td>
+                  </tr>`;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>`;
+    }
+
+    /* =========================================================================
+     * 3. RENDERIZADO Y CONTROL DE PASOS / AUTOPLAY
+     * ========================================================================= */
+    let currentStep = 0;
+    let autoplayTimer = null;
+
+    function renderStep(idx) {
+      currentStep = idx;
+      const s = steps[idx];
+
+      document.getElementById('pipeline-status-badge').textContent = s.badge;
+      document.getElementById('step-progress-bar').style.width = `${((idx + 1) / steps.length) * 100}%`;
+
+      document.querySelectorAll('.step-pill').forEach((btn, i) => {
+        btn.classList.toggle('active-step', i === idx);
+        btn.classList.toggle('node-active', i === idx);
+      });
+
+      const container = document.getElementById('step-content');
+      container.classList.remove('animate-fade-up');
+      void container.offsetWidth; // trigger reflow
+      container.classList.add('animate-fade-up');
+
+      container.innerHTML = `
+        <div class="glass rounded-2xl p-5 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <div class="lg:col-span-5 space-y-4">
+            <h2 class="text-xl font-bold text-white">${s.title}</h2>
+            <p class="text-sm text-slate-300 leading-relaxed">${s.subtitle}</p>
+            <ul class="space-y-2 pt-1">
+              ${s.highlights.map(h => `
+                <li class="flex items-start gap-2 text-xs sm:text-sm text-slate-200">
+                  <span class="mt-1 w-2 h-2 rounded-full bg-cyan-300 shrink-0"></span>
+                  <span>${h}</span>
+                </li>`).join('')}
+            </ul>
+            <div class="rounded-xl bg-[#0b101d] border border-white/10 p-3.5 overflow-x-auto">
+              <pre class="text-[11px] sm:text-xs font-mono leading-relaxed"><code>${s.code}</code></pre>
+            </div>
+          </div>
+          <div class="lg:col-span-7 space-y-2">
+            <div class="text-[11px] font-mono uppercase tracking-wider text-slate-400">Vista previa de datos / salida en tiempo real</div>
+            ${s.renderTable()}
+          </div>
+        </div>
+      `;
+    }
+
+    document.querySelectorAll('.step-pill').forEach(btn => {
+      btn.addEventListener('click', () => {
+        stopAutoplay();
+        renderStep(Number(btn.dataset.step));
+      });
+    });
+
+    document.getElementById('btn-prev').addEventListener('click', () => {
+      stopAutoplay();
+      renderStep((currentStep - 1 + steps.length) % steps.length);
+    });
+
+    document.getElementById('btn-next').addEventListener('click', () => {
+      stopAutoplay();
+      renderStep((currentStep + 1) % steps.length);
+    });
+
+    function stopAutoplay() {
+      if (autoplayTimer) {
+        clearInterval(autoplayTimer);
+        autoplayTimer = null;
+        document.getElementById('autoplay-label').textContent = 'Simular Flujo';
+        document.getElementById('autoplay-dot').className = 'w-2 h-2 rounded-full bg-cyan-300';
+      }
+    }
+
+    document.getElementById('btn-autoplay').addEventListener('click', () => {
+      if (autoplayTimer) {
+        stopAutoplay();
+      } else {
+        document.getElementById('autoplay-label').textContent = 'Pausar Flujo';
+        document.getElementById('autoplay-dot').className = 'w-2 h-2 rounded-full bg-emerald-400 animate-ping';
+        autoplayTimer = setInterval(() => {
+          renderStep((currentStep + 1) % steps.length);
+        }, 2800);
+      }
+    });
+
+    /* =========================================================================
+     * 4. DASHBOARD INTERACTIVO (CHART.JS)
+     * ========================================================================= */
+    let monthlyChart = null;
+    let productsChart = null;
+
+    function updateDashboard(category = 'ALL') {
+      const filtered = category === 'ALL' ? cleanRows : cleanRows.filter(r => r.cat === category);
+
+      const revenue = filtered.reduce((acc, r) => acc + r.ingreso, 0);
+      const orders = filtered.length;
+      const units = filtered.reduce((acc, r) => acc + r.qty, 0);
+      const ticket = orders ? revenue / orders : 0;
+
+      document.getElementById('kpi-revenue').textContent = `$${revenue.toLocaleString('en-US', { minimumFractionDigits: 2 })}`;
+      document.getElementById('kpi-orders').textContent = orders;
+      document.getElementById('kpi-ticket').textContent = `$${ticket.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      document.getElementById('kpi-units').textContent = units;
+
+      // Aggregate monthly
+      const months = ['2026-01', '2026-02', '2026-03'];
+      const monthlyValues = months.map(m => filtered.filter(r => r.mes === m).reduce((a, r) => a + r.ingreso, 0));
+
+      // Aggregate products
+      const prodMap = {};
+      filtered.forEach(r => { prodMap[r.prod] = (prodMap[r.prod] || 0) + r.ingreso; });
+      const sortedProds = Object.entries(prodMap).sort((a, b) => b[1] - a[1]);
+
+      if (monthlyChart) monthlyChart.destroy();
+      monthlyChart = new Chart(document.getElementById('monthly-chart'), {
+        type: 'bar',
+        data: {
+          labels: ['Ene 2026', 'Feb 2026', 'Mar 2026'],
+          datasets: [{
+            label: 'Ingresos ($)',
+            data: monthlyValues,
+            backgroundColor: ['rgba(103, 232, 249, 0.7)', 'rgba(196, 181, 253, 0.75)', 'rgba(249, 168, 212, 0.7)'],
+            borderColor: ['#67e8f9', '#c4b5fd', '#f9a8d4'],
+            borderWidth: 1.5,
+            borderRadius: 8
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: {
+            x: { grid: { display: false }, ticks: { color: '#94a3b8', font: { family: 'JetBrains Mono', size: 11 } } },
+            y: { grid: { color: 'rgba(148,163,184,0.08)' }, ticks: { color: '#94a3b8', font: { family: 'JetBrains Mono', size: 11 } } }
+          }
+        }
+      });
+
+      if (productsChart) productsChart.destroy();
+      productsChart = new Chart(document.getElementById('products-chart'), {
+        type: 'bar',
+        data: {
+          labels: sortedProds.map(p => p[0]),
+          datasets: [{
+            label: 'Ingresos ($)',
+            data: sortedProds.map(p => p[1]),
+            backgroundColor: 'rgba(250, 204, 21, 0.68)',
+            borderColor: '#facc15',
+            borderWidth: 1.5,
+            borderRadius: 8
+          }]
+        },
+        options: {
+          indexAxis: 'y',
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: {
+            x: { grid: { color: 'rgba(148,163,184,0.08)' }, ticks: { color: '#94a3b8', font: { family: 'JetBrains Mono', size: 11 } } },
+            y: { grid: { display: false }, ticks: { color: '#e2e8f0', font: { family: 'Inter', size: 11 } } }
+          }
+        }
+      });
+    }
+
+    document.querySelectorAll('.cat-filter').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.cat-filter').forEach(b => {
+          b.className = 'cat-filter px-3 py-1.5 rounded-lg text-xs font-semibold bg-white/5 text-slate-300 border border-white/10 hover:bg-white/10 cursor-pointer';
+        });
+        btn.className = 'cat-filter px-3 py-1.5 rounded-lg text-xs font-semibold bg-cyan-400/20 text-cyan-200 border border-cyan-300/40 cursor-pointer';
+        updateDashboard(btn.dataset.cat);
+      });
+    });
+
+    // Init
+    window.addEventListener('DOMContentLoaded', () => {
+      renderStep(0);
+      updateDashboard('ALL');
+    });
+  </script>
+</body>
+</html>
