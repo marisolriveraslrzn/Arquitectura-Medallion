@@ -32,14 +32,3 @@ Este pipeline automatiza el ciclo de vida del dato separando responsabilidades e
 | **🥇 Gold 2** | `gold_top_productos` | Ranking de productos por categoría según ingresos utilizando `DENSE_RANK()`. | Delta |
 
 ---
-
-## ⚙️ Estructura del Repositorio
-
-```text
-├── notebooks/
-│   └── etl_medallion_pyspark_delta.ipynb   # Notebook completo paso a paso (Colab / Databricks)
-├── presentation/
-│   └── medallion_etl_presentation.html     # Dashboard y presentación interactiva del flujo ETL
-├── assets/
-│   └── cover_medallion_etl.jpg             # Portada del proyecto
-└── README.md
